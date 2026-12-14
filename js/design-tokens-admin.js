@@ -90,6 +90,15 @@
         }
       });
 
+      // Plain text tokens (a corner radius, a text transform) have no
+      // sub-module script of their own, so send their changes to the preview
+      // here: typing in a text field, choosing from a list, or a value set by
+      // a scheme or a reset (both trigger 'change').
+      $(document, context).once('design-tokens-text-preview').on('input change', '.design-tokens-text-field[data-token-name]', function () {
+        var $field = $(this);
+        Backdrop.designTokens.updatePreview($field.data('token-name'), $.trim($field.val()));
+      });
+
       // Initialize live preview iframe.
       Backdrop.designTokens.initPreview(context, settings);
     }
