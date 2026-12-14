@@ -84,10 +84,19 @@
       // Reset the scheme selector to Custom when any field is manually edited.
       // This ensures the selector accurately reflects whether the current values
       // match a preset or have been customised.
-      $(document, context).once('design-tokens-field-watch').on('input change', '[data-token-name]', function () {
+      $('[data-token-name]', context).once('design-tokens-field-watch').on('input change', function () {
         if (!applyingScheme) {
           $('#design-tokens-scheme-select').val('');
         }
+      });
+
+      // Plain text tokens (a corner radius, a text transform) have no
+      // sub-module script of their own, so send their changes to the preview
+      // here: typing in a text field, choosing from a list, or a value set by
+      // a scheme or a reset (both trigger 'change').
+      $('.design-tokens-text-field[data-token-name]', context).once('design-tokens-text-preview').on('input change', function () {
+        var $field = $(this);
+        Backdrop.designTokens.updatePreview($field.data('token-name'), $.trim($field.val()));
       });
 
       // Initialize live preview iframe.
