@@ -13,6 +13,20 @@
  */
 
 /**
+ * Implements hook_config_info().
+ *
+ * Claims theme.tokens.THEME (one config file per theme), so configuration
+ * sync can import and delete these files.
+ */
+function design_tokens_config_info() {
+  $prefixes['theme.tokens'] = array(
+    'label' => t('Theme design tokens'),
+    'group' => t('Design Tokens'),
+  );
+  return $prefixes;
+}
+
+/**
  * Implements hook_permission().
  */
 function design_tokens_permission() {

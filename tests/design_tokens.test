@@ -1,0 +1,31 @@
+<?php
+/**
+ * @file
+ * Tests for the Design Tokens module.
+ */
+
+/**
+ * Tests that the per-theme token config files have an owner.
+ */
+class DesignTokensConfigInfoTest extends BackdropWebTestCase {
+
+  public function setUp() {
+    parent::setUp('design_tokens');
+  }
+
+  /**
+   * Every theme.tokens.THEME file belongs to Design Tokens.
+   *
+   * Without this, configuration sync refuses to import or delete the files
+   * ("not owned by any module").
+   */
+  public function testTokenConfigIsOwned() {
+    foreach (array('opera', 'bats', 'my_custom_theme') as $theme) {
+      $info = config_get_info('theme.tokens.' . $theme);
+      $this->assertTrue($info !== FALSE, format_string('theme.tokens.@theme is owned by a module.', array('@theme' => $theme)));
+      $this->assertEqual($info['group'], 'Design Tokens', 'The file is listed in the Design Tokens group.');
+    }
+    $this->assertFalse(config_get_info('theme.tokensx.opera'), 'A different prefix is not claimed.');
+  }
+
+}
