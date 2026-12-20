@@ -1,0 +1,5 @@
+[DesignTokensConfigInfoTest]
+name = Design Tokens config ownership
+description = The per-theme token config files are claimed through hook_config_info(), so configuration sync accepts them.
+group = Design Tokens
+file = design_tokens.test
