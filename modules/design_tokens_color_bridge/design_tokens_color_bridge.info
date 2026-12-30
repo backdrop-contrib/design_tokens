@@ -1,0 +1,7 @@
+name = Design Tokens: Color module themes
+description = Experimental. Adds color tokens to themes made for the Color module, such as Basis, without changing the theme. Replaces the color settings on the theme's own settings page.
+type = module
+backdrop = 1.x
+dependencies[] = design_tokens
+dependencies[] = design_tokens_color
+package = Design Tokens

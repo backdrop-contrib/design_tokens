@@ -37,6 +37,43 @@ function hook_design_tokens_types() {
 }
 
 /**
+ * Provides token definitions for a theme that has no tokens.inc file.
+ *
+ * Lets a module add Design Tokens support to a theme it can't change, such as
+ * a core theme. Only called when neither the theme nor any of its base themes
+ * has a tokens.inc file. It is called for the theme itself first, then for its
+ * base themes; the first module to return tokens is used.
+ *
+ * The module is also responsible for making the theme's CSS use the tokens.
+ *
+ * @param string $theme_name
+ *   The machine name of the theme.
+ *
+ * @return array|null
+ *   An array with the same keys as $info in tokens.inc, or nothing if the
+ *   module doesn't support this theme. Optional extra key:
+ *   - 'definition_file': The file the defaults come from, relative to the
+ *     theme's folder. Shown on the settings page of subthemes.
+ *
+ * @see design_tokens_get_provided_info()
+ */
+function hook_design_tokens_theme_info($theme_name) {
+  if ($theme_name === 'basis') {
+    return array(
+      'groups' => array('colors' => t('Colors')),
+      'tokens' => array(
+        'basis-link' => array(
+          'label' => t('Link color'),
+          'type' => 'color',
+          'group' => 'colors',
+          'default' => '#0073bd',
+        ),
+      ),
+    );
+  }
+}
+
+/**
  * Alters token definitions after they are loaded from a theme's tokens.inc.
  *
  * @param array $info

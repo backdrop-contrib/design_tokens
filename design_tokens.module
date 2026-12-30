@@ -273,13 +273,25 @@ function design_tokens_load_info($theme_name) {
     }
   }
 
+  $info = array();
+  if ($owner_theme) {
+    include $tokens_file;
+  }
+  else {
+    // No theme in the chain has a tokens.inc: a module may provide the tokens.
+    foreach (array_reverse($chain) as $chain_theme) {
+      $info = design_tokens_get_provided_info($chain_theme);
+      if ($info) {
+        $owner_theme = $chain_theme;
+        break;
+      }
+    }
+  }
+
   if (!$owner_theme) {
     $cache[$theme_name] = FALSE;
     return FALSE;
   }
-
-  $info = array();
-  include $tokens_file;
   $info['owner_theme'] = $owner_theme;
 
   // Remember the defaults written in tokens.inc, so defaults that alter hooks
@@ -317,6 +329,29 @@ function design_tokens_load_info($theme_name) {
 
   $cache[$theme_name] = $info;
   return $info;
+}
+
+/**
+ * Returns token definitions that a module provides for a theme.
+ *
+ * @param string $theme_name
+ *   The machine name of a theme without a tokens.inc file.
+ *
+ * @return array
+ *   An $info array as in tokens.inc, plus 'provider' (the module's machine
+ *   name), or an empty array if no module provides tokens for this theme.
+ *
+ * @see hook_design_tokens_theme_info()
+ */
+function design_tokens_get_provided_info($theme_name) {
+  foreach (module_implements('design_tokens_theme_info') as $module) {
+    $info = module_invoke($module, 'design_tokens_theme_info', $theme_name);
+    if (!empty($info['tokens'])) {
+      $info['provider'] = $module;
+      return $info;
+    }
+  }
+  return array();
 }
 
 /**
@@ -376,7 +411,7 @@ function design_tokens_apply_variables_defaults(array &$info, $theme_name, array
     if (!$altered && $current !== NULL) {
       $info['tokens'][$token_name]['default_source'] = array(
         'theme' => $info['owner_theme'],
-        'file' => 'tokens.inc',
+        'file' => isset($info['definition_file']) ? $info['definition_file'] : 'tokens.inc',
       );
     }
 

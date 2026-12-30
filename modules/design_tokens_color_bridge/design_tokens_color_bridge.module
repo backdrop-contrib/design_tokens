@@ -1,0 +1,388 @@
+<?php
+/**
+ * @file
+ * Design Tokens: Color module themes.
+ *
+ * Adds color tokens to themes made for the Color module, without changing the
+ * theme. The Color module finds each default palette color in the theme's CSS
+ * and replaces it with the chosen color. This module replaces it once with a
+ * CSS variable instead, so changing a color no longer changes any files.
+ */
+
+/**
+ * Implements hook_design_tokens_theme_info().
+ *
+ * Turns the fields and color sets of a theme's color/color.inc into tokens
+ * and preset schemes.
+ */
+function design_tokens_color_bridge_design_tokens_theme_info($theme_name) {
+  $color_info = design_tokens_color_bridge_get_color_info($theme_name);
+  if (!$color_info) {
+    return NULL;
+  }
+
+  $default_colors = $color_info['schemes']['default']['colors'];
+  $info = array(
+    'definition_file' => 'color/color.inc',
+    'groups' => array('colors' => t('Colors')),
+    'tokens' => array(),
+    'schemes' => array(),
+  );
+
+  foreach ($color_info['fields'] as $field => $label) {
+    if (isset($default_colors[$field])) {
+      $info['tokens'][design_tokens_color_bridge_token_name($theme_name, $field)] = array(
+        'label' => $label,
+        'type' => 'color',
+        'group' => 'colors',
+        'default' => design_tokens_color_bridge_normalize_hex($default_colors[$field]),
+      );
+    }
+  }
+
+  foreach ($color_info['schemes'] as $scheme_name => $scheme) {
+    // A color set may leave out colors that are the same as the default.
+    $colors = $scheme['colors'] + $default_colors;
+    $info['schemes'][$scheme_name] = array(
+      'title' => $scheme['title'],
+      'tokens' => array(),
+    );
+    foreach ($colors as $field => $color) {
+      $token_name = design_tokens_color_bridge_token_name($theme_name, $field);
+      if (isset($info['tokens'][$token_name])) {
+        $info['schemes'][$scheme_name]['tokens'][$token_name] = design_tokens_color_bridge_normalize_hex($color);
+      }
+    }
+  }
+
+  return $info;
+}
+
+/**
+ * Loads a theme's color/color.inc file.
+ *
+ * Reads the file directly, so this works with the Color module disabled.
+ *
+ * @param string $theme_name
+ *   The machine name of the theme.
+ *
+ * @return array|false
+ *   The $info array from color.inc, or FALSE if the theme has no such file or
+ *   the file doesn't define any fields or default colors.
+ */
+function design_tokens_color_bridge_get_color_info($theme_name) {
+  $path = backdrop_get_path('theme', $theme_name);
+  $file = BACKDROP_ROOT . '/' . $path . '/color/color.inc';
+  if (!$path || !file_exists($file)) {
+    return FALSE;
+  }
+  $info = array();
+  include $file;
+  if (empty($info['fields']) || empty($info['schemes']['default']['colors'])) {
+    return FALSE;
+  }
+  return $info;
+}
+
+/**
+ * Tells whether a theme's tokens come from this module.
+ *
+ * @param array|false $info
+ *   Token info, as returned by design_tokens_load_info().
+ *
+ * @return bool
+ *   TRUE if this module provides the tokens.
+ */
+function design_tokens_color_bridge_is_provider($info) {
+  return !empty($info['provider']) && $info['provider'] === 'design_tokens_color_bridge';
+}
+
+/**
+ * Returns the token name for a color field, such as 'basis-link'.
+ */
+function design_tokens_color_bridge_token_name($theme_name, $field) {
+  return str_replace('_', '-', $theme_name . '-' . $field);
+}
+
+/**
+ * Returns a hex color in lowercase, with six digits.
+ */
+function design_tokens_color_bridge_normalize_hex($hex) {
+  return strtolower(preg_replace('/^#(.)(.)(.)$/', '#$1$1$2$2$3$3', $hex));
+}
+
+/**
+ * Implements hook_module_implements_alter().
+ *
+ * Runs this module's hook_css_alter() last, so its CSS wins over a palette
+ * saved with the Color module.
+ */
+function design_tokens_color_bridge_module_implements_alter(&$implementations, $hook) {
+  if ($hook === 'css_alter' && isset($implementations['design_tokens_color_bridge'])) {
+    $group = $implementations['design_tokens_color_bridge'];
+    unset($implementations['design_tokens_color_bridge']);
+    $implementations['design_tokens_color_bridge'] = $group;
+  }
+}
+
+/**
+ * Implements hook_css_alter().
+ *
+ * Swaps the theme's stylesheets for the copies that use CSS variables.
+ */
+function design_tokens_color_bridge_css_alter(&$css) {
+  global $theme;
+
+  $info = design_tokens_load_info($theme);
+  if (!design_tokens_color_bridge_is_provider($info)) {
+    return;
+  }
+
+  $paths = array();
+  $color_info = design_tokens_color_bridge_get_color_info($info['owner_theme']);
+  $basenames = isset($color_info['css']) ? array_map('backdrop_basename', $color_info['css']) : NULL;
+  foreach (design_tokens_get_theme_chain($theme) as $chain_theme) {
+    $theme_path = backdrop_get_path('theme', $chain_theme) . '/';
+    foreach ($css as $path => $item) {
+      // Without a 'css' list in color.inc, all of the theme's files count, as
+      // they do for the Color module.
+      if (isset($item['type']) && $item['type'] === 'file' && strpos($path, $theme_path) === 0
+        && ($basenames === NULL || in_array(backdrop_basename($path), $basenames))) {
+        $paths[] = $path;
+      }
+    }
+  }
+
+  foreach (design_tokens_color_bridge_get_stylesheets($theme, $info, $paths) as $path => $uri) {
+    $css[$path]['data'] = $uri;
+  }
+}
+
+/**
+ * Returns the converted copies of a theme's stylesheets, making missing ones.
+ *
+ * The file name contains a hash of the converted CSS, so a changed theme file
+ * gets a new URL. Which copy belongs to which file is cached; changes in the
+ * theme are picked up when the caches are cleared, as for other theme files.
+ *
+ * @param string $theme_name
+ *   The machine name of the active theme.
+ * @param array $info
+ *   The theme's token info.
+ * @param array $paths
+ *   Paths of the original stylesheets, relative to the Backdrop root.
+ *
+ * @return array
+ *   URIs of the copies, keyed by original path. A file that couldn't be
+ *   converted is left out, so the original stays in use.
+ */
+function design_tokens_color_bridge_get_stylesheets($theme_name, array $info, array $paths) {
+  $cid = 'design_tokens_color_bridge:' . $theme_name . ':' . hash('sha256', base_path());
+  $cache = cache_get($cid);
+  $stylesheets = $cache ? $cache->data : array();
+
+  $missing = array();
+  foreach ($paths as $path) {
+    // The files directory may have been emptied, or not copied with the site.
+    if (!isset($stylesheets[$path]) || !file_exists($stylesheets[$path])) {
+      $missing[] = $path;
+    }
+  }
+
+  if ($missing) {
+    $directory = 'public://design_tokens_color_bridge';
+    if (!file_prepare_directory($directory, FILE_CREATE_DIRECTORY)) {
+      watchdog('design_tokens', 'The directory %directory is not writable, so the colors of the %theme theme can\'t be changed.', array('%directory' => $directory, '%theme' => $theme_name), WATCHDOG_ERROR);
+      return array();
+    }
+
+    // Remove old copies. A copy still in use is made again when needed.
+    file_scan_directory($directory, '/\.css$/', array('callback' => 'backdrop_delete_file_if_stale'));
+
+    foreach ($missing as $path) {
+      unset($stylesheets[$path]);
+      if (!is_file(BACKDROP_ROOT . '/' . $path)) {
+        continue;
+      }
+      $style = design_tokens_color_bridge_load_stylesheet($path);
+      $style = design_tokens_color_bridge_convert_css($style, design_tokens_color_bridge_get_map($info));
+      $uri = $directory . '/' . backdrop_basename($path, '.css') . '-' . substr(hash('sha256', $path . $style), 0, 12) . '.css';
+      if (file_exists($uri) || file_unmanaged_save_data($style, $uri, FILE_EXISTS_REPLACE)) {
+        $stylesheets[$path] = $uri;
+      }
+    }
+    cache_set($cid, $stylesheets);
+  }
+
+  return array_intersect_key($stylesheets, array_flip($paths));
+}
+
+/**
+ * Loads a stylesheet, with its image paths made absolute.
+ *
+ * @param string $path
+ *   Path of the stylesheet, relative to the Backdrop root.
+ *
+ * @return string
+ *   CSS that can be served from another folder.
+ */
+function design_tokens_color_bridge_load_stylesheet($path) {
+  $style = backdrop_load_stylesheet($path, FALSE);
+  _backdrop_build_css_path(NULL, base_path() . dirname($path) . '/');
+  return preg_replace_callback('/url\(\s*[\'"]?(?![a-z]+:|\/+|#)([^\'")]+)[\'"]?\s*\)/i', '_backdrop_build_css_path', $style);
+}
+
+/**
+ * Returns the token name for each default color.
+ *
+ * @param array $info
+ *   Token info.
+ *
+ * @return array
+ *   Token names, keyed by six-digit lowercase hex color. If two tokens have
+ *   the same default, the first one is used, as in the Color module.
+ */
+function design_tokens_color_bridge_get_map(array $info) {
+  $map = array();
+  // Use the theme's own default color set, not the token defaults: a subtheme
+  // can change those, but the CSS still has the original colors.
+  foreach ($info['schemes']['default']['tokens'] as $token_name => $color) {
+    if (!isset($map[$color])) {
+      $map[$color] = $token_name;
+    }
+  }
+  return $map;
+}
+
+/**
+ * Replaces default palette colors in CSS with variables.
+ *
+ * '#0074bd' becomes 'var(--basis-base, #0074bd)'. Colors that are not in the
+ * palette are left as they are, and so is everything after the Color module's
+ * "Don't touch" marker.
+ *
+ * @param string $css
+ *   CSS source.
+ * @param array $map
+ *   Token names keyed by color; see design_tokens_color_bridge_get_map().
+ *
+ * @return string
+ *   The converted CSS.
+ */
+function design_tokens_color_bridge_convert_css($css, array $map) {
+  $parts = explode("Color Module: Don't touch", $css, 2);
+
+  // Only look inside declarations ("property: value" up to ";" or "}"), so an
+  // ID selector such as #add is never taken for a color.
+  $parts[0] = preg_replace_callback('/(?<=[{;\s\/])([a-z-]+\s*:)([^;{}]*)(?=[;}])/i', function ($declaration) use ($map) {
+    // Match url() too, to skip it: a "#" in there is not a color.
+    $value = preg_replace_callback('/url\([^)]*\)|#(?:[0-9a-f]{6}|[0-9a-f]{3})(?![0-9a-z_-])/i', function ($match) use ($map) {
+      if ($match[0][0] !== '#') {
+        return $match[0];
+      }
+      $color = design_tokens_color_bridge_normalize_hex($match[0]);
+      return isset($map[$color]) ? 'var(--' . $map[$color] . ', ' . $match[0] . ')' : $match[0];
+    }, $declaration[2]);
+    return $declaration[1] . $value;
+  }, $parts[0]);
+
+  return implode("Color Module: Don't touch", $parts);
+}
+
+/**
+ * Saves a theme's starting token values, using its Color module palette.
+ *
+ * Does nothing if the theme already has saved token values.
+ *
+ * @param string $theme_name
+ *   The machine name of the theme.
+ * @param array $info
+ *   The theme's token info.
+ */
+function design_tokens_color_bridge_import_palette($theme_name, array $info) {
+  if (!config('theme.tokens.' . $theme_name)->isNew()) {
+    return;
+  }
+
+  $values = design_tokens_get_values($theme_name);
+  $palette = theme_get_setting('color.palette', $theme_name);
+  if (is_array($palette)) {
+    foreach ($palette as $field => $color) {
+      $token_name = design_tokens_color_bridge_token_name($info['owner_theme'], $field);
+      if (isset($values[$token_name]) && preg_match('/^#([0-9a-f]{3}){1,2}$/iD', $color)) {
+        $values[$token_name] = design_tokens_color_bridge_normalize_hex($color);
+      }
+    }
+  }
+  design_tokens_save_values($theme_name, $values);
+
+  // Select the preset scheme these colors belong to, if any.
+  $selected = '';
+  foreach ($info['schemes'] as $scheme_name => $scheme) {
+    if (!array_diff_assoc($scheme['tokens'], $values)) {
+      $selected = $scheme_name;
+      break;
+    }
+  }
+  design_tokens_save_scheme($theme_name, $selected);
+}
+
+/**
+ * Implements hook_form_FORM_ID_alter().
+ *
+ * Replaces the Color module's settings with a link to the tokens page. They
+ * would have no effect, because this module's CSS is used instead.
+ */
+function design_tokens_color_bridge_form_system_theme_settings_alter(&$form, &$form_state) {
+  $theme_name = isset($form_state['build_info']['args'][0]) ? $form_state['build_info']['args'][0] : '';
+  if (!$theme_name || !design_tokens_color_bridge_is_provider(design_tokens_load_info($theme_name))) {
+    return;
+  }
+
+  unset($form['color']);
+  design_tokens_color_bridge_remove_color_elements($form);
+  foreach (array('#validate' => 'color_scheme_form_validate', '#submit' => 'color_scheme_form_submit') as $key => $handler) {
+    if (isset($form[$key])) {
+      $form[$key] = array_values(array_diff($form[$key], array($handler)));
+    }
+  }
+
+  $form['design_tokens_color_bridge'] = array(
+    '#type' => 'help',
+    '#markup' => user_access('administer design tokens')
+      ? t('The colors of this theme are set on its <a href="!url">Design Tokens page</a>.', array('!url' => url('admin/appearance/tokens/' . $theme_name)))
+      : t('The colors of this theme are managed by the Design Tokens module.'),
+    '#weight' => -10,
+  );
+}
+
+/**
+ * Removes Color module fields from a form, and fieldsets left empty by that.
+ *
+ * Themes can place these fields in their own fieldsets, as Basis does.
+ *
+ * @param array $element
+ *   A form or form element.
+ *
+ * @return bool
+ *   TRUE if anything was removed.
+ */
+function design_tokens_color_bridge_remove_color_elements(array &$element) {
+  $removed = FALSE;
+  foreach (element_children($element) as $key) {
+    if (!is_array($element[$key])) {
+      continue;
+    }
+    if (isset($element[$key]['#value_callback']) && $element[$key]['#value_callback'] === 'color_palette_color_value') {
+      unset($element[$key]);
+      $removed = TRUE;
+    }
+    elseif (design_tokens_color_bridge_remove_color_elements($element[$key])) {
+      $removed = TRUE;
+      if (!element_children($element[$key])) {
+        unset($element[$key]);
+      }
+    }
+  }
+  return $removed;
+}

@@ -205,6 +205,14 @@ A subtheme of a theme with a `tokens.inc` needs no `tokens.inc` of its own: the 
 - **To add tokens, groups or schemes**, implement `hook_design_tokens_info_alter()` in the subtheme's `template.php` and check that `$theme_name` is the subtheme. New tokens can take their defaults from the subtheme's variables file too.
 - The settings page has a collapsed **"Theme developers: Where the defaults come from"** panel listing the tokens whose default comes from a base theme, to spot a value missing from the subtheme's file.
 
+### Themes made for the Color module (experimental)
+
+The `design_tokens_color_bridge` sub-module adds color tokens to themes that have no `tokens.inc` but do have a `color/color.inc` file, such as Basis, without changing the theme. It turns the color fields and color sets in `color.inc` into tokens and preset schemes, and serves copies of the theme's CSS in which each of those colors is a variable. The copies are kept in the files directory and are made again after a cache clear if the theme's CSS has changed. While it is enabled, the color settings on the theme's own settings page are replaced by a link to its tokens page.
+
+Colors in the CSS that are not in `color.inc` (most borders, tints and hover shades) keep their original value. The Color module shifts those along with the palette, so a custom palette looks different here.
+
+A module can support other themes in its own way with `hook_design_tokens_theme_info()`; see `design_tokens.api.php`.
+
 ## Admin UI
 
 | Path | Purpose |
