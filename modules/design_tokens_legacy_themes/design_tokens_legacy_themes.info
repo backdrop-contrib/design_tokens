@@ -1,5 +1,5 @@
 name = Design Tokens: Legacy Themes
-description = Experimental. Use Design Tokens with Basis and other themes made for the Color module.
+description = Experimental. Use Design Tokens with older themes made for the Color module, such as Basis.
 type = module
 backdrop = 1.x
 dependencies[] = design_tokens
