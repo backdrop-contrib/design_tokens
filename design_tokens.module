@@ -232,7 +232,7 @@ function design_tokens_get_theme_chain($theme_name) {
 
   while (isset($themes[$theme_name]) && !in_array($theme_name, $chain)) {
     array_unshift($chain, $theme_name);
-    $theme_name = isset($themes[$theme_name]->info['base theme']) ? $themes[$theme_name]->info['base theme'] : NULL;
+    $theme_name = isset($themes[$theme_name]->info['base theme']) ? $themes[$theme_name]->info['base theme'] : '';
   }
 
   return $chain;
