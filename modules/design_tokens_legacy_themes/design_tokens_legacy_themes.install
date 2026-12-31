@@ -1,7 +1,7 @@
 <?php
 /**
  * @file
- * Install and uninstall functions for Design Tokens: Color module themes.
+ * Install and uninstall functions for Design Tokens: Legacy Themes.
  */
 
 /**
@@ -11,15 +11,15 @@
  * A palette saved with the Color module is taken over, so the site keeps its
  * colors.
  */
-function design_tokens_color_bridge_install() {
+function design_tokens_legacy_themes_install() {
   // The tokens may have been looked up before this module was enabled.
   backdrop_static_reset('design_tokens_load_info');
   backdrop_static_reset('design_tokens_get_supported_themes');
 
   foreach (design_tokens_get_supported_themes() as $theme_name => $theme) {
     $info = design_tokens_load_info($theme_name);
-    if (design_tokens_color_bridge_is_provider($info)) {
-      design_tokens_color_bridge_import_palette($theme_name, $info);
+    if (design_tokens_legacy_themes_is_provider($info)) {
+      design_tokens_legacy_themes_import_palette($theme_name, $info);
     }
   }
 }
@@ -29,6 +29,6 @@ function design_tokens_color_bridge_install() {
  *
  * Deletes the generated CSS files. Saved token values are kept.
  */
-function design_tokens_color_bridge_uninstall() {
-  file_unmanaged_delete_recursive('public://design_tokens_color_bridge');
+function design_tokens_legacy_themes_uninstall() {
+  file_unmanaged_delete_recursive('public://design_tokens_legacy_themes');
 }

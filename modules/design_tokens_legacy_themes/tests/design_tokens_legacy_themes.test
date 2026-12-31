@@ -1,18 +1,18 @@
 <?php
 /**
  * @file
- * Tests for the Design Tokens: Color module themes sub-module.
+ * Tests for the Design Tokens: Legacy Themes sub-module.
  */
 
 /**
  * Tests converting CSS, without a site.
  */
-class DesignTokensColorBridgeConvertTest extends BackdropUnitTestCase {
+class DesignTokensLegacyThemesConvertTest extends BackdropUnitTestCase {
 
   public function setUp() {
     parent::setUp();
     require_once BACKDROP_ROOT . '/' . backdrop_get_path('module', 'design_tokens') . '/design_tokens.module';
-    require_once dirname(__DIR__) . '/design_tokens_color_bridge.module';
+    require_once dirname(__DIR__) . '/design_tokens_legacy_themes.module';
   }
 
   /**
@@ -29,7 +29,7 @@ class DesignTokensColorBridgeConvertTest extends BackdropUnitTestCase {
       "a { color: #abc; } /* Color Module: Don't touch */ b { color: #abc; }" => "a { color: var(--x-one, #aabbcc); } /* Color Module: Don't touch */ b { color: #abc; }",
     );
     foreach ($cases as $css => $expected) {
-      $this->assertIdentical(design_tokens_color_bridge_convert_css($css, $map), $expected, $css);
+      $this->assertIdentical(design_tokens_legacy_themes_convert_css($css, $map), $expected, $css);
     }
   }
 
@@ -37,11 +37,11 @@ class DesignTokensColorBridgeConvertTest extends BackdropUnitTestCase {
    * With every variable at its default, the converted CSS equals the original.
    */
   public function testDefaultsGiveOriginalCss() {
-    $info = design_tokens_color_bridge_design_tokens_theme_info('basis');
+    $info = design_tokens_legacy_themes_design_tokens_theme_info('basis');
     $info['owner_theme'] = 'basis';
     $this->assertEqual(count($info['tokens']), 17, 'Every color field is a token.');
-    $map = design_tokens_color_bridge_get_map($info);
-    $extras = design_tokens_color_bridge_get_extras('basis');
+    $map = design_tokens_legacy_themes_get_map($info);
+    $extras = design_tokens_legacy_themes_get_extras('basis');
     $this->assertEqual(count($map), 17 + count($extras['shades']), 'Every default color is unique, and no shade is in the palette.');
     foreach ($map as $color => $value) {
       $this->assertFalse(strpos($value, '@'), format_string('@color uses existing color fields only.', array('@color' => $color)));
@@ -49,15 +49,15 @@ class DesignTokensColorBridgeConvertTest extends BackdropUnitTestCase {
     $restore = array_flip($map);
     $count = 0;
     foreach (glob(BACKDROP_ROOT . '/core/themes/basis/css/{*,component/*}.css', GLOB_BRACE) as $file) {
-      $original = design_tokens_color_bridge_load_stylesheet(substr($file, strlen(BACKDROP_ROOT) + 1));
-      $converted = design_tokens_color_bridge_convert_css($original, $map);
+      $original = design_tokens_legacy_themes_load_stylesheet(substr($file, strlen(BACKDROP_ROOT) + 1));
+      $converted = design_tokens_legacy_themes_convert_css($original, $map);
       $normalized = preg_replace_callback('/#(?:[0-9a-f]{6}|[0-9a-f]{3})(?![0-9a-z_-])/i', function ($match) {
-        return design_tokens_color_bridge_normalize_hex($match[0]);
+        return design_tokens_legacy_themes_normalize_hex($match[0]);
       }, $original);
       // Longest first, because shades contain the variables of other colors.
       $count += substr_count($converted, 'var(--basis-');
       $restored = preg_replace_callback('/#(?:[0-9a-f]{6}|[0-9a-f]{3})(?![0-9a-z_-])/i', function ($match) {
-        return design_tokens_color_bridge_normalize_hex($match[0]);
+        return design_tokens_legacy_themes_normalize_hex($match[0]);
       }, strtr($converted, $restore));
       $this->assertIdentical($restored, $normalized, basename($file));
     }
@@ -69,7 +69,7 @@ class DesignTokensColorBridgeConvertTest extends BackdropUnitTestCase {
 /**
  * Tests color tokens for Basis.
  */
-class DesignTokensColorBridgeTest extends BackdropWebTestCase {
+class DesignTokensLegacyThemesTest extends BackdropWebTestCase {
 
   public function setUp() {
     parent::setUp('color');
@@ -86,7 +86,7 @@ class DesignTokensColorBridgeTest extends BackdropWebTestCase {
     config_set('basis.settings', 'color', $color);
     backdrop_static_reset('theme_get_setting');
 
-    module_enable(array('design_tokens', 'design_tokens_color', 'design_tokens_color_bridge'));
+    module_enable(array('design_tokens', 'design_tokens_color', 'design_tokens_legacy_themes'));
     $this->resetAll();
   }
 
@@ -97,15 +97,15 @@ class DesignTokensColorBridgeTest extends BackdropWebTestCase {
     // The palette was taken over, and the Color module's CSS isn't used.
     $this->backdropGet('<front>');
     $this->assertRaw('--basis-header: #123456;', 'The Color module palette was imported.');
-    $this->assertRaw('/design_tokens_color_bridge/skin-', 'The converted CSS is used.');
+    $this->assertRaw('/design_tokens_legacy_themes/skin-', 'The converted CSS is used.');
     $this->assertNoRaw('/files/color/', 'The Color module CSS is not used.');
     $this->assertNoRaw('themes/basis/css/skin.css', 'The original CSS is not used.');
-    $files = file_scan_directory('public://design_tokens_color_bridge', '/^skin-.*\.css$/');
+    $files = file_scan_directory('public://design_tokens_legacy_themes', '/^skin-.*\.css$/');
     $this->assertEqual(count($files), 1, 'One copy of skin.css was made.');
     $this->assertTrue(strpos(file_get_contents(key($files)), 'themes/basis/images/texture.png') !== FALSE, 'Image paths still point to the theme.');
 
     // The files color.inc doesn't list are converted too.
-    $this->assertRaw('/design_tokens_color_bridge/cards-', 'The converted cards.css is used.');
+    $this->assertRaw('/design_tokens_legacy_themes/cards-', 'The converted cards.css is used.');
 
     // Setup leaves a user object behind, which would make backdropLogin() try to
     // log out first, and that fails with Basis as the default theme.
@@ -117,7 +117,7 @@ class DesignTokensColorBridgeTest extends BackdropWebTestCase {
     config_set('menu.settings', 'menu_breakpoint', 'custom');
     config_set('menu.settings', 'menu_breakpoint_custom', '40em');
     $this->backdropGet('<front>');
-    $this->assertRaw('/design_tokens_color_bridge/menu-dropdown.breakpoint-queries-', 'The converted CSS for a custom menu breakpoint is used.');
+    $this->assertRaw('/design_tokens_legacy_themes/menu-dropdown.breakpoint-queries-', 'The converted CSS for a custom menu breakpoint is used.');
     $this->assertNoRaw('themes/basis/css/component/menu-dropdown', 'The original menu CSS is not used.');
 
     // Saving a scheme changes the variables but not the files.
@@ -131,7 +131,7 @@ class DesignTokensColorBridgeTest extends BackdropWebTestCase {
     $this->assertEqual(design_tokens_get_scheme('basis') ?: config('theme.tokens.basis')->load()->get('scheme'), 'plum', 'The scheme was saved.');
     $this->backdropGet('<front>');
     $this->assertRaw('--basis-header: #4c1c58;', 'The new color is on the page.');
-    $this->assertEqual(count(file_scan_directory('public://design_tokens_color_bridge', '/^skin-.*\.css$/')), 1, 'No new CSS file was made.');
+    $this->assertEqual(count(file_scan_directory('public://design_tokens_legacy_themes', '/^skin-.*\.css$/')), 1, 'No new CSS file was made.');
 
     // The Color module's fields are gone, and saving keeps its palette.
     $this->backdropGet('admin/appearance/settings/basis');
@@ -145,10 +145,10 @@ class DesignTokensColorBridgeTest extends BackdropWebTestCase {
     $this->assertEqual($saved['header'], '#123456', 'The Color module palette is still there.');
 
     // Disabling this module brings back the Color module's CSS.
-    module_disable(array('design_tokens_color_bridge'));
+    module_disable(array('design_tokens_legacy_themes'));
     $this->resetAll();
     $this->backdropGet('<front>');
-    $this->assertNoRaw('/design_tokens_color_bridge/', 'The converted CSS is no longer used.');
+    $this->assertNoRaw('/design_tokens_legacy_themes/', 'The converted CSS is no longer used.');
     $this->assertRaw('/color/basis-', 'The Color module CSS is back.');
   }
 
