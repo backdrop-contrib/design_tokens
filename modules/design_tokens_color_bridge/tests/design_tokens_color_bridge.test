@@ -19,14 +19,14 @@ class DesignTokensColorBridgeConvertTest extends BackdropUnitTestCase {
    * Only palette colors in declarations are converted.
    */
   public function testConvert() {
-    $map = array('#aabbcc' => 'x-one', '#0074bd' => 'x-two');
+    $map = array('#aabbcc' => 'var(--x-one, #aabbcc)', '#0074bd' => 'var(--x-two, #0074bd)');
     $cases = array(
-      'a{color:#0074BD}' => 'a{color:var(--x-two, #0074BD)}',
-      'a { border: 1px solid #abc; color: #111111; }' => 'a { border: 1px solid var(--x-one, #abc); color: #111111; }',
+      'a{color:#0074BD}' => 'a{color:var(--x-two, #0074bd)}',
+      'a { border: 1px solid #abc; color: #111111; }' => 'a { border: 1px solid var(--x-one, #aabbcc); color: #111111; }',
       '#abc a:hover, p #abc { margin: 0; }' => '#abc a:hover, p #abc { margin: 0; }',
-      'a { background: url(x.svg#abc) #abc; }' => 'a { background: url(x.svg#abc) var(--x-one, #abc); }',
-      'a { background: linear-gradient(#abc, #0074bd); }' => 'a { background: linear-gradient(var(--x-one, #abc), var(--x-two, #0074bd)); }',
-      "a { color: #abc; } /* Color Module: Don't touch */ b { color: #abc; }" => "a { color: var(--x-one, #abc); } /* Color Module: Don't touch */ b { color: #abc; }",
+      'a { background: url(x.svg#abc) #abc; }' => 'a { background: url(x.svg#abc) var(--x-one, #aabbcc); }',
+      'a { background: linear-gradient(#abc, #0074bd); }' => 'a { background: linear-gradient(var(--x-one, #aabbcc), var(--x-two, #0074bd)); }',
+      "a { color: #abc; } /* Color Module: Don't touch */ b { color: #abc; }" => "a { color: var(--x-one, #aabbcc); } /* Color Module: Don't touch */ b { color: #abc; }",
     );
     foreach ($cases as $css => $expected) {
       $this->assertIdentical(design_tokens_color_bridge_convert_css($css, $map), $expected, $css);
@@ -38,19 +38,28 @@ class DesignTokensColorBridgeConvertTest extends BackdropUnitTestCase {
    */
   public function testDefaultsGiveOriginalCss() {
     $info = design_tokens_color_bridge_design_tokens_theme_info('basis');
+    $info['owner_theme'] = 'basis';
     $this->assertEqual(count($info['tokens']), 17, 'Every color field is a token.');
     $map = design_tokens_color_bridge_get_map($info);
-    $this->assertEqual(count($map), 17, 'Every default color is unique.');
+    $extras = design_tokens_color_bridge_get_extras('basis');
+    $this->assertEqual(count($map), 17 + count($extras['shades']), 'Every default color is unique, and no shade is in the palette.');
+    foreach ($map as $color => $value) {
+      $this->assertFalse(strpos($value, '@'), format_string('@color uses existing color fields only.', array('@color' => $color)));
+    }
+    $restore = array_flip($map);
     $count = 0;
     foreach (glob(BACKDROP_ROOT . '/core/themes/basis/css/{*,component/*}.css', GLOB_BRACE) as $file) {
       $original = design_tokens_color_bridge_load_stylesheet(substr($file, strlen(BACKDROP_ROOT) + 1));
       $converted = design_tokens_color_bridge_convert_css($original, $map);
-      $restored = preg_replace_callback('/var\(--([a-z-]+), (#[0-9a-f]+)\)/i', function ($match) use ($info, &$count) {
-        $count++;
-        $same = design_tokens_color_bridge_normalize_hex($match[2]) === $info['tokens'][$match[1]]['default'];
-        return $same ? $match[2] : 'WRONG';
-      }, $converted);
-      $this->assertIdentical($restored, $original, basename($file));
+      $normalized = preg_replace_callback('/#(?:[0-9a-f]{6}|[0-9a-f]{3})(?![0-9a-z_-])/i', function ($match) {
+        return design_tokens_color_bridge_normalize_hex($match[0]);
+      }, $original);
+      // Longest first, because shades contain the variables of other colors.
+      $count += substr_count($converted, 'var(--basis-');
+      $restored = preg_replace_callback('/#(?:[0-9a-f]{6}|[0-9a-f]{3})(?![0-9a-z_-])/i', function ($match) {
+        return design_tokens_color_bridge_normalize_hex($match[0]);
+      }, strtr($converted, $restore));
+      $this->assertIdentical($restored, $normalized, basename($file));
     }
     $this->assertTrue($count > 150, format_string('@count colors use a token.', array('@count' => $count)));
   }
@@ -95,10 +104,21 @@ class DesignTokensColorBridgeTest extends BackdropWebTestCase {
     $this->assertEqual(count($files), 1, 'One copy of skin.css was made.');
     $this->assertTrue(strpos(file_get_contents(key($files)), 'themes/basis/images/texture.png') !== FALSE, 'Image paths still point to the theme.');
 
+    // The files color.inc doesn't list are converted too.
+    $this->assertRaw('/design_tokens_color_bridge/cards-', 'The converted cards.css is used.');
+
     // Setup leaves a user object behind, which would make backdropLogin() try to
     // log out first, and that fails with Basis as the default theme.
     $GLOBALS['user'] = backdrop_anonymous_user();
     $this->backdropLogin($this->backdropCreateUser(array('administer design tokens', 'administer themes', 'access administration pages')));
+
+    // Basis adds other files for a custom menu breakpoint. Pages are not
+    // cached for people who are logged in, so this is tested here.
+    config_set('menu.settings', 'menu_breakpoint', 'custom');
+    config_set('menu.settings', 'menu_breakpoint_custom', '40em');
+    $this->backdropGet('<front>');
+    $this->assertRaw('/design_tokens_color_bridge/menu-dropdown.breakpoint-queries-', 'The converted CSS for a custom menu breakpoint is used.');
+    $this->assertNoRaw('themes/basis/css/component/menu-dropdown', 'The original menu CSS is not used.');
 
     // Saving a scheme changes the variables but not the files.
     $colors = color_get_info('basis');

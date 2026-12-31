@@ -112,35 +112,79 @@ function design_tokens_color_bridge_normalize_hex($hex) {
 }
 
 /**
- * Implements hook_module_implements_alter().
+ * Returns settings for themes whose color.inc doesn't cover everything.
  *
- * Runs this module's hook_css_alter() last, so its CSS wins over a palette
- * saved with the Color module.
+ * @param string $theme_name
+ *   The machine name of the theme that has the color.inc file.
+ *
+ * @return array
+ *   An array with these keys:
+ *   - 'shades': CSS calculations keyed by the six-digit lowercase hex color
+ *     they replace, for colors that are not in the palette. '@field' stands
+ *     for a color field of the theme. With the default palette, the result is
+ *     the original color (or too close to it to see).
+ *   - 'css': Names of stylesheets to convert that color.inc doesn't list.
  */
-function design_tokens_color_bridge_module_implements_alter(&$implementations, $hook) {
-  if ($hook === 'css_alter' && isset($implementations['design_tokens_color_bridge'])) {
-    $group = $implementations['design_tokens_color_bridge'];
-    unset($implementations['design_tokens_color_bridge']);
-    $implementations['design_tokens_color_bridge'] = $group;
+function design_tokens_color_bridge_get_extras($theme_name) {
+  $extras = array(
+    'basis' => array(
+      'shades' => array(
+        // Pager links on hover, progress bar stripe: halfway between a pager
+        // link and the current page.
+        '#3c4350' => 'color-mix(in srgb, @primarytabs 50%, @header)',
+        // Text in form fields, on plain buttons and on secondary tabs.
+        '#444b53' => 'color-mix(in srgb, @text 40%, #717d8a)',
+        // Dialog close button, selected autocomplete item: a lighter link
+        // color. 'none' keeps the hue and saturation of the link color.
+        '#008be2' => 'color-mix(in hsl, @link 88.5%, hsl(none none 100%))',
+        // Band behind the promoted cards.
+        '#f2f2f2' => 'color-mix(in srgb, @bg 95%, @text)',
+      ),
+      'css' => array(
+        'cards.css',
+        // Used instead of menu-dropdown.css with a custom menu breakpoint.
+        'menu-dropdown.breakpoint.css',
+        'menu-dropdown.breakpoint-queries.css',
+      ),
+    ),
+  );
+  return isset($extras[$theme_name]) ? $extras[$theme_name] : array('shades' => array(), 'css' => array());
+}
+
+/**
+ * Implements hook_element_info_alter().
+ */
+function design_tokens_color_bridge_element_info_alter(&$types) {
+  if (isset($types['styles']['#pre_render'])) {
+    array_unshift($types['styles']['#pre_render'], 'design_tokens_color_bridge_pre_render_styles');
   }
 }
 
 /**
- * Implements hook_css_alter().
+ * Pre-render callback for the page's stylesheets.
  *
- * Swaps the theme's stylesheets for the copies that use CSS variables.
+ * Swaps the theme's stylesheets for the copies that use CSS variables. This
+ * can't be done in hook_css_alter(), because themes run after modules there:
+ * Basis adds its files for a custom menu breakpoint at that point. By now core
+ * has also removed the files that a subtheme overrides, which it recognizes by
+ * their original names.
  */
-function design_tokens_color_bridge_css_alter(&$css) {
+function design_tokens_color_bridge_pre_render_styles($elements) {
   global $theme;
 
   $info = design_tokens_load_info($theme);
   if (!design_tokens_color_bridge_is_provider($info)) {
-    return;
+    return $elements;
   }
 
+  $css = $elements['#items'];
   $paths = array();
   $color_info = design_tokens_color_bridge_get_color_info($info['owner_theme']);
-  $basenames = isset($color_info['css']) ? array_map('backdrop_basename', $color_info['css']) : NULL;
+  $basenames = NULL;
+  if (isset($color_info['css'])) {
+    $extras = design_tokens_color_bridge_get_extras($info['owner_theme']);
+    $basenames = array_merge(array_map('backdrop_basename', $color_info['css']), $extras['css']);
+  }
   foreach (design_tokens_get_theme_chain($theme) as $chain_theme) {
     $theme_path = backdrop_get_path('theme', $chain_theme) . '/';
     foreach ($css as $path => $item) {
@@ -154,8 +198,9 @@ function design_tokens_color_bridge_css_alter(&$css) {
   }
 
   foreach (design_tokens_color_bridge_get_stylesheets($theme, $info, $paths) as $path => $uri) {
-    $css[$path]['data'] = $uri;
+    $elements['#items'][$path]['data'] = $uri;
   }
+  return $elements;
 }
 
 /**
@@ -199,13 +244,14 @@ function design_tokens_color_bridge_get_stylesheets($theme_name, array $info, ar
     // Remove old copies. A copy still in use is made again when needed.
     file_scan_directory($directory, '/\.css$/', array('callback' => 'backdrop_delete_file_if_stale'));
 
+    $map = design_tokens_color_bridge_get_map($info);
     foreach ($missing as $path) {
       unset($stylesheets[$path]);
       if (!is_file(BACKDROP_ROOT . '/' . $path)) {
         continue;
       }
       $style = design_tokens_color_bridge_load_stylesheet($path);
-      $style = design_tokens_color_bridge_convert_css($style, design_tokens_color_bridge_get_map($info));
+      $style = design_tokens_color_bridge_convert_css($style, $map);
       $uri = $directory . '/' . backdrop_basename($path, '.css') . '-' . substr(hash('sha256', $path . $style), 0, 12) . '.css';
       if (file_exists($uri) || file_unmanaged_save_data($style, $uri, FILE_EXISTS_REPLACE)) {
         $stylesheets[$path] = $uri;
@@ -233,38 +279,52 @@ function design_tokens_color_bridge_load_stylesheet($path) {
 }
 
 /**
- * Returns the token name for each default color.
+ * Returns the CSS that replaces each color.
  *
  * @param array $info
  *   Token info.
  *
  * @return array
- *   Token names, keyed by six-digit lowercase hex color. If two tokens have
- *   the same default, the first one is used, as in the Color module.
+ *   CSS values, keyed by the six-digit lowercase hex color they replace:
+ *   'var(--basis-base, #0074bd)' for a palette color, or a calculation for a
+ *   shade. If two tokens have the same default, the first one is used, as in
+ *   the Color module.
  */
 function design_tokens_color_bridge_get_map(array $info) {
   $map = array();
+  $placeholders = array();
+  $prefix = design_tokens_color_bridge_token_name($info['owner_theme'], '');
   // Use the theme's own default color set, not the token defaults: a subtheme
   // can change those, but the CSS still has the original colors.
   foreach ($info['schemes']['default']['tokens'] as $token_name => $color) {
+    $variable = 'var(--' . $token_name . ', ' . $color . ')';
+    $placeholders['@' . substr($token_name, strlen($prefix))] = $variable;
     if (!isset($map[$color])) {
-      $map[$color] = $token_name;
+      $map[$color] = $variable;
+    }
+  }
+  // A palette color wins, so a shade that the theme adds to its palette later
+  // becomes a normal token.
+  $extras = design_tokens_color_bridge_get_extras($info['owner_theme']);
+  foreach ($extras['shades'] as $color => $calculation) {
+    if (!isset($map[$color])) {
+      $map[$color] = strtr($calculation, $placeholders);
     }
   }
   return $map;
 }
 
 /**
- * Replaces default palette colors in CSS with variables.
+ * Replaces colors in CSS with variables.
  *
  * '#0074bd' becomes 'var(--basis-base, #0074bd)'. Colors that are not in the
- * palette are left as they are, and so is everything after the Color module's
+ * map are left as they are, and so is everything after the Color module's
  * "Don't touch" marker.
  *
  * @param string $css
  *   CSS source.
  * @param array $map
- *   Token names keyed by color; see design_tokens_color_bridge_get_map().
+ *   CSS values keyed by color; see design_tokens_color_bridge_get_map().
  *
  * @return string
  *   The converted CSS.
@@ -281,7 +341,7 @@ function design_tokens_color_bridge_convert_css($css, array $map) {
         return $match[0];
       }
       $color = design_tokens_color_bridge_normalize_hex($match[0]);
-      return isset($map[$color]) ? 'var(--' . $map[$color] . ', ' . $match[0] . ')' : $match[0];
+      return isset($map[$color]) ? $map[$color] : $match[0];
     }, $declaration[2]);
     return $declaration[1] . $value;
   }, $parts[0]);
