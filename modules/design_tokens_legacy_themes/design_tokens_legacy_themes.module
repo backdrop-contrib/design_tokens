@@ -1,0 +1,448 @@
+<?php
+/**
+ * @file
+ * Design Tokens: Legacy Themes.
+ *
+ * Adds color tokens to themes made for the Color module, without changing the
+ * theme. The Color module finds each default palette color in the theme's CSS
+ * and replaces it with the chosen color. This module replaces it once with a
+ * CSS variable instead, so changing a color no longer changes any files.
+ */
+
+/**
+ * Implements hook_design_tokens_theme_info().
+ *
+ * Turns the fields and color sets of a theme's color/color.inc into tokens
+ * and preset schemes.
+ */
+function design_tokens_legacy_themes_design_tokens_theme_info($theme_name) {
+  $color_info = design_tokens_legacy_themes_get_color_info($theme_name);
+  if (!$color_info) {
+    return NULL;
+  }
+
+  $default_colors = $color_info['schemes']['default']['colors'];
+  $info = array(
+    'definition_file' => 'color/color.inc',
+    'groups' => array('colors' => t('Colors')),
+    'tokens' => array(),
+    'schemes' => array(),
+  );
+
+  foreach ($color_info['fields'] as $field => $label) {
+    if (isset($default_colors[$field])) {
+      $info['tokens'][design_tokens_legacy_themes_token_name($theme_name, $field)] = array(
+        'label' => $label,
+        'type' => 'color',
+        'group' => 'colors',
+        'default' => design_tokens_legacy_themes_normalize_hex($default_colors[$field]),
+      );
+    }
+  }
+
+  foreach ($color_info['schemes'] as $scheme_name => $scheme) {
+    // A color set may leave out colors that are the same as the default.
+    $colors = $scheme['colors'] + $default_colors;
+    $info['schemes'][$scheme_name] = array(
+      'title' => $scheme['title'],
+      'tokens' => array(),
+    );
+    foreach ($colors as $field => $color) {
+      $token_name = design_tokens_legacy_themes_token_name($theme_name, $field);
+      if (isset($info['tokens'][$token_name])) {
+        $info['schemes'][$scheme_name]['tokens'][$token_name] = design_tokens_legacy_themes_normalize_hex($color);
+      }
+    }
+  }
+
+  return $info;
+}
+
+/**
+ * Loads a theme's color/color.inc file.
+ *
+ * Reads the file directly, so this works with the Color module disabled.
+ *
+ * @param string $theme_name
+ *   The machine name of the theme.
+ *
+ * @return array|false
+ *   The $info array from color.inc, or FALSE if the theme has no such file or
+ *   the file doesn't define any fields or default colors.
+ */
+function design_tokens_legacy_themes_get_color_info($theme_name) {
+  $path = backdrop_get_path('theme', $theme_name);
+  $file = BACKDROP_ROOT . '/' . $path . '/color/color.inc';
+  if (!$path || !file_exists($file)) {
+    return FALSE;
+  }
+  $info = array();
+  include $file;
+  if (empty($info['fields']) || empty($info['schemes']['default']['colors'])) {
+    return FALSE;
+  }
+  return $info;
+}
+
+/**
+ * Tells whether a theme's tokens come from this module.
+ *
+ * @param array|false $info
+ *   Token info, as returned by design_tokens_load_info().
+ *
+ * @return bool
+ *   TRUE if this module provides the tokens.
+ */
+function design_tokens_legacy_themes_is_provider($info) {
+  return !empty($info['provider']) && $info['provider'] === 'design_tokens_legacy_themes';
+}
+
+/**
+ * Returns the token name for a color field, such as 'basis-link'.
+ */
+function design_tokens_legacy_themes_token_name($theme_name, $field) {
+  return str_replace('_', '-', $theme_name . '-' . $field);
+}
+
+/**
+ * Returns a hex color in lowercase, with six digits.
+ */
+function design_tokens_legacy_themes_normalize_hex($hex) {
+  return strtolower(preg_replace('/^#(.)(.)(.)$/', '#$1$1$2$2$3$3', $hex));
+}
+
+/**
+ * Returns settings for themes whose color.inc doesn't cover everything.
+ *
+ * @param string $theme_name
+ *   The machine name of the theme that has the color.inc file.
+ *
+ * @return array
+ *   An array with these keys:
+ *   - 'shades': CSS calculations keyed by the six-digit lowercase hex color
+ *     they replace, for colors that are not in the palette. '@field' stands
+ *     for a color field of the theme. With the default palette, the result is
+ *     the original color (or too close to it to see).
+ *   - 'css': Names of stylesheets to convert that color.inc doesn't list.
+ */
+function design_tokens_legacy_themes_get_extras($theme_name) {
+  $extras = array(
+    'basis' => array(
+      'shades' => array(
+        // Pager links on hover, progress bar stripe: halfway between a pager
+        // link and the current page.
+        '#3c4350' => 'color-mix(in srgb, @primarytabs 50%, @header)',
+        // Text in form fields, on plain buttons and on secondary tabs.
+        '#444b53' => 'color-mix(in srgb, @text 40%, #717d8a)',
+        // Dialog close button, selected autocomplete item: a lighter link
+        // color. 'none' keeps the hue and saturation of the link color.
+        '#008be2' => 'color-mix(in hsl, @link 88.5%, hsl(none none 100%))',
+        // Band behind the promoted cards.
+        '#f2f2f2' => 'color-mix(in srgb, @bg 95%, @text)',
+      ),
+      'css' => array(
+        'cards.css',
+        // Used instead of menu-dropdown.css with a custom menu breakpoint.
+        'menu-dropdown.breakpoint.css',
+        'menu-dropdown.breakpoint-queries.css',
+      ),
+    ),
+  );
+  return isset($extras[$theme_name]) ? $extras[$theme_name] : array('shades' => array(), 'css' => array());
+}
+
+/**
+ * Implements hook_element_info_alter().
+ */
+function design_tokens_legacy_themes_element_info_alter(&$types) {
+  if (isset($types['styles']['#pre_render'])) {
+    array_unshift($types['styles']['#pre_render'], 'design_tokens_legacy_themes_pre_render_styles');
+  }
+}
+
+/**
+ * Pre-render callback for the page's stylesheets.
+ *
+ * Swaps the theme's stylesheets for the copies that use CSS variables. This
+ * can't be done in hook_css_alter(), because themes run after modules there:
+ * Basis adds its files for a custom menu breakpoint at that point. By now core
+ * has also removed the files that a subtheme overrides, which it recognizes by
+ * their original names.
+ */
+function design_tokens_legacy_themes_pre_render_styles($elements) {
+  global $theme;
+
+  $info = design_tokens_load_info($theme);
+  if (!design_tokens_legacy_themes_is_provider($info)) {
+    return $elements;
+  }
+
+  $css = $elements['#items'];
+  $paths = array();
+  $color_info = design_tokens_legacy_themes_get_color_info($info['owner_theme']);
+  $basenames = NULL;
+  if (isset($color_info['css'])) {
+    $extras = design_tokens_legacy_themes_get_extras($info['owner_theme']);
+    $basenames = array_merge(array_map('backdrop_basename', $color_info['css']), $extras['css']);
+  }
+  foreach (design_tokens_get_theme_chain($theme) as $chain_theme) {
+    $theme_path = backdrop_get_path('theme', $chain_theme) . '/';
+    foreach ($css as $path => $item) {
+      // Without a 'css' list in color.inc, all of the theme's files count, as
+      // they do for the Color module.
+      if (isset($item['type']) && $item['type'] === 'file' && strpos($path, $theme_path) === 0
+        && ($basenames === NULL || in_array(backdrop_basename($path), $basenames))) {
+        $paths[] = $path;
+      }
+    }
+  }
+
+  foreach (design_tokens_legacy_themes_get_stylesheets($theme, $info, $paths) as $path => $uri) {
+    $elements['#items'][$path]['data'] = $uri;
+  }
+  return $elements;
+}
+
+/**
+ * Returns the converted copies of a theme's stylesheets, making missing ones.
+ *
+ * The file name contains a hash of the converted CSS, so a changed theme file
+ * gets a new URL. Which copy belongs to which file is cached; changes in the
+ * theme are picked up when the caches are cleared, as for other theme files.
+ *
+ * @param string $theme_name
+ *   The machine name of the active theme.
+ * @param array $info
+ *   The theme's token info.
+ * @param array $paths
+ *   Paths of the original stylesheets, relative to the Backdrop root.
+ *
+ * @return array
+ *   URIs of the copies, keyed by original path. A file that couldn't be
+ *   converted is left out, so the original stays in use.
+ */
+function design_tokens_legacy_themes_get_stylesheets($theme_name, array $info, array $paths) {
+  $cid = 'design_tokens_legacy_themes:' . $theme_name . ':' . hash('sha256', base_path());
+  $cache = cache_get($cid);
+  $stylesheets = $cache ? $cache->data : array();
+
+  $missing = array();
+  foreach ($paths as $path) {
+    // The files directory may have been emptied, or not copied with the site.
+    if (!isset($stylesheets[$path]) || !file_exists($stylesheets[$path])) {
+      $missing[] = $path;
+    }
+  }
+
+  if ($missing) {
+    $directory = 'public://design_tokens_legacy_themes';
+    if (!file_prepare_directory($directory, FILE_CREATE_DIRECTORY)) {
+      watchdog('design_tokens', 'The directory %directory is not writable, so the colors of the %theme theme can\'t be changed.', array('%directory' => $directory, '%theme' => $theme_name), WATCHDOG_ERROR);
+      return array();
+    }
+
+    // Remove old copies. A copy still in use is made again when needed.
+    file_scan_directory($directory, '/\.css$/', array('callback' => 'backdrop_delete_file_if_stale'));
+
+    $map = design_tokens_legacy_themes_get_map($info);
+    foreach ($missing as $path) {
+      unset($stylesheets[$path]);
+      if (!is_file(BACKDROP_ROOT . '/' . $path)) {
+        continue;
+      }
+      $style = design_tokens_legacy_themes_load_stylesheet($path);
+      $style = design_tokens_legacy_themes_convert_css($style, $map);
+      $uri = $directory . '/' . backdrop_basename($path, '.css') . '-' . substr(hash('sha256', $path . $style), 0, 12) . '.css';
+      if (file_exists($uri) || file_unmanaged_save_data($style, $uri, FILE_EXISTS_REPLACE)) {
+        $stylesheets[$path] = $uri;
+      }
+    }
+    cache_set($cid, $stylesheets);
+  }
+
+  return array_intersect_key($stylesheets, array_flip($paths));
+}
+
+/**
+ * Loads a stylesheet, with its image paths made absolute.
+ *
+ * @param string $path
+ *   Path of the stylesheet, relative to the Backdrop root.
+ *
+ * @return string
+ *   CSS that can be served from another folder.
+ */
+function design_tokens_legacy_themes_load_stylesheet($path) {
+  $style = backdrop_load_stylesheet($path, FALSE);
+  _backdrop_build_css_path(NULL, base_path() . dirname($path) . '/');
+  return preg_replace_callback('/url\(\s*[\'"]?(?![a-z]+:|\/+|#)([^\'")]+)[\'"]?\s*\)/i', '_backdrop_build_css_path', $style);
+}
+
+/**
+ * Returns the CSS that replaces each color.
+ *
+ * @param array $info
+ *   Token info.
+ *
+ * @return array
+ *   CSS values, keyed by the six-digit lowercase hex color they replace:
+ *   'var(--basis-base, #0074bd)' for a palette color, or a calculation for a
+ *   shade. If two tokens have the same default, the first one is used, as in
+ *   the Color module.
+ */
+function design_tokens_legacy_themes_get_map(array $info) {
+  $map = array();
+  $placeholders = array();
+  $prefix = design_tokens_legacy_themes_token_name($info['owner_theme'], '');
+  // Use the theme's own default color set, not the token defaults: a subtheme
+  // can change those, but the CSS still has the original colors.
+  foreach ($info['schemes']['default']['tokens'] as $token_name => $color) {
+    $variable = 'var(--' . $token_name . ', ' . $color . ')';
+    $placeholders['@' . substr($token_name, strlen($prefix))] = $variable;
+    if (!isset($map[$color])) {
+      $map[$color] = $variable;
+    }
+  }
+  // A palette color wins, so a shade that the theme adds to its palette later
+  // becomes a normal token.
+  $extras = design_tokens_legacy_themes_get_extras($info['owner_theme']);
+  foreach ($extras['shades'] as $color => $calculation) {
+    if (!isset($map[$color])) {
+      $map[$color] = strtr($calculation, $placeholders);
+    }
+  }
+  return $map;
+}
+
+/**
+ * Replaces colors in CSS with variables.
+ *
+ * '#0074bd' becomes 'var(--basis-base, #0074bd)'. Colors that are not in the
+ * map are left as they are, and so is everything after the Color module's
+ * "Don't touch" marker.
+ *
+ * @param string $css
+ *   CSS source.
+ * @param array $map
+ *   CSS values keyed by color; see design_tokens_legacy_themes_get_map().
+ *
+ * @return string
+ *   The converted CSS.
+ */
+function design_tokens_legacy_themes_convert_css($css, array $map) {
+  $parts = explode("Color Module: Don't touch", $css, 2);
+
+  // Only look inside declarations ("property: value" up to ";" or "}"), so an
+  // ID selector such as #add is never taken for a color.
+  $parts[0] = preg_replace_callback('/(?<=[{;\s\/])([a-z-]+\s*:)([^;{}]*)(?=[;}])/i', function ($declaration) use ($map) {
+    // Match url() too, to skip it: a "#" in there is not a color.
+    $value = preg_replace_callback('/url\([^)]*\)|#(?:[0-9a-f]{6}|[0-9a-f]{3})(?![0-9a-z_-])/i', function ($match) use ($map) {
+      if ($match[0][0] !== '#') {
+        return $match[0];
+      }
+      $color = design_tokens_legacy_themes_normalize_hex($match[0]);
+      return isset($map[$color]) ? $map[$color] : $match[0];
+    }, $declaration[2]);
+    return $declaration[1] . $value;
+  }, $parts[0]);
+
+  return implode("Color Module: Don't touch", $parts);
+}
+
+/**
+ * Saves a theme's starting token values, using its Color module palette.
+ *
+ * Does nothing if the theme already has saved token values.
+ *
+ * @param string $theme_name
+ *   The machine name of the theme.
+ * @param array $info
+ *   The theme's token info.
+ */
+function design_tokens_legacy_themes_import_palette($theme_name, array $info) {
+  if (!config('theme.tokens.' . $theme_name)->isNew()) {
+    return;
+  }
+
+  $values = design_tokens_get_values($theme_name);
+  $palette = theme_get_setting('color.palette', $theme_name);
+  if (is_array($palette)) {
+    foreach ($palette as $field => $color) {
+      $token_name = design_tokens_legacy_themes_token_name($info['owner_theme'], $field);
+      if (isset($values[$token_name]) && preg_match('/^#([0-9a-f]{3}){1,2}$/iD', $color)) {
+        $values[$token_name] = design_tokens_legacy_themes_normalize_hex($color);
+      }
+    }
+  }
+  design_tokens_save_values($theme_name, $values);
+
+  // Select the preset scheme these colors belong to, if any.
+  $selected = '';
+  foreach ($info['schemes'] as $scheme_name => $scheme) {
+    if (!array_diff_assoc($scheme['tokens'], $values)) {
+      $selected = $scheme_name;
+      break;
+    }
+  }
+  design_tokens_save_scheme($theme_name, $selected);
+}
+
+/**
+ * Implements hook_form_FORM_ID_alter().
+ *
+ * Replaces the Color module's settings with a link to the tokens page. They
+ * would have no effect, because this module's CSS is used instead.
+ */
+function design_tokens_legacy_themes_form_system_theme_settings_alter(&$form, &$form_state) {
+  $theme_name = isset($form_state['build_info']['args'][0]) ? $form_state['build_info']['args'][0] : '';
+  if (!$theme_name || !design_tokens_legacy_themes_is_provider(design_tokens_load_info($theme_name))) {
+    return;
+  }
+
+  unset($form['color']);
+  design_tokens_legacy_themes_remove_color_elements($form);
+  foreach (array('#validate' => 'color_scheme_form_validate', '#submit' => 'color_scheme_form_submit') as $key => $handler) {
+    if (isset($form[$key])) {
+      $form[$key] = array_values(array_diff($form[$key], array($handler)));
+    }
+  }
+
+  $form['design_tokens_legacy_themes'] = array(
+    '#type' => 'help',
+    '#markup' => user_access('administer design tokens')
+      ? t('The colors of this theme are set on its <a href="!url">Design Tokens page</a>.', array('!url' => url('admin/appearance/tokens/' . $theme_name)))
+      : t('The colors of this theme are managed by the Design Tokens module.'),
+    '#weight' => -10,
+  );
+}
+
+/**
+ * Removes Color module fields from a form, and fieldsets left empty by that.
+ *
+ * Themes can place these fields in their own fieldsets, as Basis does.
+ *
+ * @param array $element
+ *   A form or form element.
+ *
+ * @return bool
+ *   TRUE if anything was removed.
+ */
+function design_tokens_legacy_themes_remove_color_elements(array &$element) {
+  $removed = FALSE;
+  foreach (element_children($element) as $key) {
+    if (!is_array($element[$key])) {
+      continue;
+    }
+    if (isset($element[$key]['#value_callback']) && $element[$key]['#value_callback'] === 'color_palette_color_value') {
+      unset($element[$key]);
+      $removed = TRUE;
+    }
+    elseif (design_tokens_legacy_themes_remove_color_elements($element[$key])) {
+      $removed = TRUE;
+      if (!element_children($element[$key])) {
+        unset($element[$key]);
+      }
+    }
+  }
+  return $removed;
+}

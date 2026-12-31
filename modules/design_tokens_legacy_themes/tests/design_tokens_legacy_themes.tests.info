@@ -1,0 +1,11 @@
+[DesignTokensLegacyThemesTest]
+name = Design Tokens Legacy Themes
+description = Basis gets color tokens from its color.inc, and its CSS uses them.
+group = Design Tokens
+file = design_tokens_legacy_themes.test
+
+[DesignTokensLegacyThemesConvertTest]
+name = Design Tokens Legacy Themes: CSS conversion
+description = Palette colors in a theme's CSS are replaced with variables, and nothing else is.
+group = Design Tokens
+file = design_tokens_legacy_themes.test
